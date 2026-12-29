@@ -177,7 +177,8 @@ jobs:
           sudo apt-get install -y "./$PACKAGE"
           desktop-file-validate /usr/share/applications/bloodquery.desktop
           cd "$RUNNER_TEMP"
-          ldd /usr/bin/bloodquery | tee deps
+          # Trace a real launch. ldd does not follow the symlink when it resolves $ORIGIN.
+          LD_TRACE_LOADED_OBJECTS=1 bloodquery | tee deps
           test "$(realpath "$(awk '/libwgpu_native.so =>/{print $3}' deps)")" = /usr/lib/bloodquery/libwgpu_native.so
           bloodquery --headless-render installed.png --frames 2
           test -s installed.png
