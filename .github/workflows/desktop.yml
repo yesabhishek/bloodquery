@@ -280,6 +280,22 @@ jobs:
             ${{ env.NAME }}*.dmg
           if-no-files-found: error
           compression-level: 0
+      - name: TEST signing path with a throwaway certificate (must stop at notarization)
+        if: runner.os == 'macOS' && github.event_name == 'pull_request'
+        run: |
+          mkdir "$RUNNER_TEMP/fake" && cp -R BloodQuery.app "$RUNNER_TEMP/fake/" && cd "$RUNNER_TEMP/fake"
+          printf '[req]\ndistinguished_name=d\nx509_extensions=e\nprompt=no\n[d]\nCN=Developer ID Application: Throwaway Test\n[e]\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\nbasicConstraints=critical,CA:false\n' > c.cnf
+          /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 2 -config c.cnf
+          /usr/bin/openssl pkcs12 -export -inkey k.pem -in c.pem -out c.p12 -passout pass:test
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain c.pem
+          export MACOS_CERTIFICATE_BASE64="$(base64 -i c.p12)" MACOS_CERTIFICATE_PASSWORD=test
+          export APPLE_API_KEY_BASE64="$(printf bogus | base64)" APPLE_API_KEY_ID=AAAAAAAAAA APPLE_API_ISSUER_ID=00000000-0000-0000-0000-000000000000
+          if sh "$GITHUB_WORKSPACE/scripts/package-macos.sh" BloodQuery.app Fake; then echo 'unexpected success'; exit 1; fi
+          codesign -dvv BloodQuery.app 2>&1 | tee sig
+          codesign -dvv Fake.dmg 2>&1 | tee -a sig
+          test "$(grep -c 'Authority=Developer ID Application: Throwaway Test' sig)" = 2
+          grep -F 'flags=0x10000(runtime)' sig
+          security list-keychains -d user
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: github.event_name != 'release'
         with:
