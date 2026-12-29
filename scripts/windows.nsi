@@ -1,5 +1,5 @@
 ; Per-user BloodQuery installer. No administrator rights needed.
-; makensis /DVERSION=0.1.2 /DSTAGING=<portable folder> /DOUTFILE=<setup.exe> scripts\windows.nsi
+; makensis /DVERSION=0.1.2 /DSTAGING=<staged folder> /DOUTFILE=<setup.exe> scripts\windows.nsi
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
@@ -90,7 +90,10 @@ Section "Uninstall"
   Call un.WaitForClose
   Delete "$INSTDIR\BloodQuery.exe"
   Delete "$INSTDIR\LICENSE"
-  Delete "$INSTDIR\notices\*"
+  ; List every file in notices. A wildcard would also delete files added by the user.
+  Delete "$INSTDIR\notices\LICENSE"
+  Delete "$INSTDIR\notices\THIRD-PARTY-NOTICES.md"
+  Delete "$INSTDIR\notices\UNICODE-LICENSE.txt"
   RMDir "$INSTDIR\notices"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

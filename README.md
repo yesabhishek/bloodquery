@@ -105,31 +105,19 @@ Blood 0.0.25 rejects inline assembly in the Windows SDK headers when compiling t
 
 ## Desktop releases
 
-The [Desktop releases workflow](https://github.com/blue-hex/bloodquery/actions/workflows/desktop.yml) runs when a GitHub release is published. It checks out the release tag on native runners, checks the dependency lock, runs the application tests and SQLite fixture, then builds and tests each package. Only packages that pass are uploaded to the release.
+Each new release has three downloads. The version is in the release tag, not in the filenames.
 
-Platforms are published independently. GitHub drops a macOS job after 15 minutes if no Apple silicon runner is free. If that happens, open the run and choose **Re-run failed jobs**. The missing package is added and the checksums are updated.
-
-| Platform | Installer | Portable |
+| Platform | Download | Built by |
 |---|---|---|
-| Windows x64 | `BloodQuery-<tag>-windows-x64-setup.exe`, installs for the current user without administrator rights | `BloodQuery-<tag>-windows-x64.zip` |
-| Linux x64 | `BloodQuery-<tag>-linux-x64.deb` for Ubuntu 24.04 or newer, install with `sudo apt install ./<file>` | `BloodQuery-<tag>-linux-x64.tar.gz` |
-| macOS Apple Silicon | `BloodQuery-<tag>-macos-arm64.dmg`, drag the app to Applications | |
+| macOS Apple Silicon | `BloodQuery-macOS-arm64.dmg` | Blue Hex, signed and notarized locally |
+| Windows x64 | `BloodQuery-Windows-x64-setup.exe`, installs for the current user without administrator rights | GitHub Actions |
+| Linux x64 | `BloodQuery-Linux-x64.deb` for Ubuntu 24.04 or newer, install with `sudo apt install ./BloodQuery-Linux-x64.deb` | GitHub Actions |
 
-`SHA256SUMS.txt` covers every package on the release. Existing packages are never overwritten, so files attached by hand are kept. Each installer is installed, launched with a headless render and, on Windows and Linux, uninstalled again. Pull requests that change packaging run the same builds without publishing.
+The [Desktop releases workflow](https://github.com/blue-hex/bloodquery/actions/workflows/desktop.yml) runs when a GitHub release is published. It checks out the release tag on native runners, checks the dependency lock and runs the application tests and SQLite fixture. It then installs, launches and removes the Windows and Linux installers and uploads each one that passes. Existing assets are never overwritten. The macOS app is built and smoke-tested, but never uploaded. No Apple credentials are used.
 
-To test an existing tag, choose **Run workflow**, enter the tag and leave **Publish** unchecked. To add the packages to a release, enable publishing. The tag must match the version in `package.blood` and include the installer scripts (later than v0.1.2).
+If one platform fails or GitHub has no free runner, the other is still published. Open the run and choose **Re-run failed jobs** to add the missing installer. Pull requests that change packaging run the same builds without publishing.
 
-### Signing the macOS disk image in CI
-
-Without credentials the workflow attaches an ad hoc signed `BloodQuery-<tag>-macos-arm64-unsigned.dmg`. macOS blocks its first launch until the user chooses **Open Anyway** in System Settings > Privacy & Security. To sign, notarize and staple the image instead, add these repository secrets. Set all five.
-
-| Secret | Value |
-|---|---|
-| `MACOS_CERTIFICATE_BASE64` | Developer ID Application identity exported as .p12, base64 encoded |
-| `MACOS_CERTIFICATE_PASSWORD` | Export password of the .p12 |
-| `APPLE_API_KEY_BASE64` | App Store Connect API key (.p8), base64 encoded |
-| `APPLE_API_KEY_ID` | Key ID |
-| `APPLE_API_ISSUER_ID` | Issuer ID |
+To test an existing tag, choose **Run workflow**, enter the tag and leave **Publish** unchecked. To add the installers to a release, enable publishing. The tag must match the version in `package.blood` and be later than v0.1.2.
 
 ## Connect
 

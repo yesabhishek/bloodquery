@@ -2,7 +2,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 version=$(awk -F'"' '/^    version:/{print $2; exit}' package.blood)
-test -n "$version"
+# 0.1.3 becomes build 1003. Builds up to v0.1.2 were numbered by hand and ended at 3.
+build=$(echo "$version" | awk -F. '/^[0-9]+\.[0-9]+\.[0-9]+$/ && $2 < 1000 && $3 < 1000 {print $1 * 1000000 + $2 * 1000 + $3}')
+test -n "$build" || { echo "Cannot derive a build number from version '$version'." >&2; exit 1; }
 blood build
 app=${BQ_APP_PATH:-BloodQuery.app}
 root="$app/Contents"
@@ -17,7 +19,7 @@ cat > "$root/Info.plist" <<PLIST
 <key>NSRequiresAquaSystemAppearance</key><false/>
 <key>CFBundleExecutable</key><string>BloodQuery</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleVersion</key><string>$build</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

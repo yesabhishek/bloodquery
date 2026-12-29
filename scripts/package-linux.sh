@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a Debian package from the staged portable directory.
+# Build a Debian package from the staged directory.
 # Usage: scripts/package-linux.sh STAGED_DIR VERSION OUTPUT.deb
 set -euo pipefail
 src=$(realpath "$1")
