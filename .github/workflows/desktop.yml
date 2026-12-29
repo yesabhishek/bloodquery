@@ -280,6 +280,11 @@ jobs:
             ${{ env.NAME }}*.dmg
           if-no-files-found: error
           compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name != 'release'
+        with:
+          name: render-${{ matrix.platform }}
+          path: ${{ runner.temp }}/**/installed.png
   publish:
     needs: build
     if: github.event_name == 'release' || inputs.publish
