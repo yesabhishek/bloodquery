@@ -21,8 +21,13 @@ cleanup() {
 trap cleanup EXIT
 
 identity=
-if [ -n "${MACOS_CERTIFICATE_BASE64:-}" ]; then
-    : "${MACOS_CERTIFICATE_PASSWORD:?}" "${APPLE_API_KEY_BASE64:?}" "${APPLE_API_KEY_ID:?}" "${APPLE_API_ISSUER_ID:?}"
+given=0
+for value in "${MACOS_CERTIFICATE_BASE64:-}" "${MACOS_CERTIFICATE_PASSWORD:-}" \
+    "${APPLE_API_KEY_BASE64:-}" "${APPLE_API_KEY_ID:-}" "${APPLE_API_ISSUER_ID:-}"; do
+    test -z "$value" || given=$((given + 1))
+done
+if [ "$given" != 0 ]; then
+    test "$given" = 5 || { echo "Set all five signing variables or none. Only $given are set." >&2; exit 1; }
     umask 077
     printf '%s' "$MACOS_CERTIFICATE_BASE64" | base64 -D > "$work/identity.p12"
     printf '%s' "$APPLE_API_KEY_BASE64" | base64 -D > "$work/key.p8"
