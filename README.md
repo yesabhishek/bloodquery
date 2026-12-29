@@ -105,7 +105,9 @@ Blood 0.0.25 rejects inline assembly in the Windows SDK headers when compiling t
 
 ## Desktop releases
 
-The [Desktop releases workflow](https://github.com/blue-hex/bloodquery/actions/workflows/desktop.yml) runs when a GitHub release is published. It checks out the release tag on native runners, checks the dependency lock, runs the application tests and SQLite fixture, then builds and tests each package. All three platforms must pass before GitHub uploads anything to the release.
+The [Desktop releases workflow](https://github.com/blue-hex/bloodquery/actions/workflows/desktop.yml) runs when a GitHub release is published. It checks out the release tag on native runners, checks the dependency lock, runs the application tests and SQLite fixture, then builds and tests each package. Only packages that pass are uploaded to the release.
+
+Platforms are published independently. GitHub drops a macOS job after 15 minutes if no Apple silicon runner is free. If that happens, open the run and choose **Re-run failed jobs**. The missing package is added and the checksums are updated.
 
 | Platform | Installer | Portable |
 |---|---|---|

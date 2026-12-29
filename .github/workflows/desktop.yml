@@ -25,8 +25,6 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag || 'dev' }}
 jobs:
   build:
-    # The publish job adds the checksums last. If they exist, a manual run already published every package.
-    if: github.event_name != 'release' || !contains(github.event.release.assets.*.name, 'SHA256SUMS.txt')
     strategy:
       fail-fast: false
       matrix:
@@ -306,7 +304,9 @@ jobs:
           path: ${{ runner.temp }}/**/installed.png
   publish:
     needs: build
-    if: github.event_name == 'release' || inputs.publish
+    # Publish every platform that passed. GitHub drops macOS jobs after 15 minutes when no
+    # Apple silicon runner is free. Re-running the failed job then adds the missing package.
+    if: ${{ !cancelled() && (github.event_name == 'release' || inputs.publish) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
