@@ -103,11 +103,21 @@ Set-Location bloodquery
 
 Blood 0.0.25 rejects inline assembly in the Windows SDK headers when compiling the desktop UI as an external package. The script stages the verified dependencies as local packages in a temporary workspace and runs the BloodQuery tests before building.
 
-## Windows and Linux releases
+## Desktop releases
 
-The [Desktop releases workflow](https://github.com/blue-hex/bloodquery/actions/workflows/desktop.yml) runs when a GitHub release is published. It checks out the release tag on native x64 runners, checks the dependency lock, runs the application tests and SQLite fixture, then extracts each package and renders the demo. Both builds must pass before GitHub uploads either archive to the release.
+Each new release has three downloads. The version is in the release tag, not in the filenames.
 
-To test an existing tag, choose **Run workflow**, enter the tag (for example `v0.1.2`) and leave **Publish** unchecked. To add both archives to a release, enable publishing. Existing assets are never overwritten.
+| Platform | Download | Built by |
+|---|---|---|
+| macOS Apple Silicon | `BloodQuery-macOS-arm64.dmg` | Blue Hex, signed and notarized locally |
+| Windows x64 | `BloodQuery-Windows-x64-setup.exe`, installs for the current user without administrator rights | GitHub Actions |
+| Linux x64 | `BloodQuery-Linux-x64.deb` for Ubuntu 24.04 or newer, install with `sudo apt install ./BloodQuery-Linux-x64.deb` | GitHub Actions |
+
+The [Desktop releases workflow](https://github.com/blue-hex/bloodquery/actions/workflows/desktop.yml) runs when a GitHub release is published. It checks out the release tag on native runners, checks the dependency lock and runs the application tests and SQLite fixture. It then installs, launches and removes the Windows and Linux installers and uploads each one that passes. Existing assets are never overwritten. The macOS app is built and smoke-tested, but never uploaded. No Apple credentials are used.
+
+If one platform fails or GitHub has no free runner, the other is still published. Open the run and choose **Re-run failed jobs** to add the missing installer. Pull requests that change packaging run the same builds without publishing.
+
+To test an existing tag, choose **Run workflow**, enter the tag and leave **Publish** unchecked. To add the installers to a release, enable publishing. The tag must match the version in `package.blood` and be later than v0.1.2.
 
 ## Connect
 

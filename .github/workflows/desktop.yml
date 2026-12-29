@@ -5,52 +5,72 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag (for example v0.1.0)
+        description: Existing release tag (v0.1.3 or later)
         type: string
         required: true
       publish:
         description: Upload passing builds to that release
         type: boolean
         default: false
+  pull_request:
+    paths:
+      - .github/workflows/desktop.yml
+      - scripts/**
+      - assets/**
+      - package.blood
+      - package.lock
 permissions:
   contents: read
 env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
-  BLOOD_CPU: x86-64
+  TAG: ${{ github.event.release.tag_name || inputs.tag || 'dev' }}
 jobs:
   build:
-    # A prerelease may already contain the verified workflow artifacts.
-    if: github.event_name != 'release' || !contains(github.event.release.assets.*.name, format('BloodQuery-{0}-windows-x64.zip', github.event.release.tag_name)) || !contains(github.event.release.assets.*.name, format('BloodQuery-{0}-linux-x64.tar.gz', github.event.release.tag_name))
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
             platform: linux
-            format: tar.gz
+            cpu: x86-64
+            package: BloodQuery-Linux-x64.deb
           - os: windows-2025
             platform: windows
-            format: zip
+            cpu: x86-64
+            package: BloodQuery-Windows-x64-setup.exe
+          # Smoke test only. The signed and notarized disk image is built and attached by hand.
+          - os: macos-15
+            platform: macos
+            cpu: apple-m1
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
-      NAME: BloodQuery-${{ github.event.release.tag_name || inputs.tag }}-${{ matrix.platform }}-x64
+      BLOOD_CPU: ${{ matrix.cpu }}
+      PACKAGE: ${{ matrix.package }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ github.event_name == 'pull_request' && github.sha || format('refs/tags/{0}', env.TAG) }}
           persist-credentials: false
       - name: Validate release source
         shell: bash
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          grep -F "version: \"${TAG#v}\"" package.blood
+          version=$(awk -F'"' '/^    version:/{print $2; exit}' package.blood)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" != pull_request && "$TAG" != "v$version" ]]; then
+            echo "::error::Tag $TAG does not match version $version in package.blood."
+            exit 1
+          fi
+          if [[ ! -f scripts/package-linux.sh ]]; then
+            echo "::error::$TAG predates the installer scripts. Choose a later tag."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
           git rev-parse HEAD
       - name: Install Linux compiler and renderer
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y clang-19 lld-19 libsqlite3-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev mesa-vulkan-drivers patchelf
+          sudo apt-get install -y clang-19 lld-19 libsqlite3-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev mesa-vulkan-drivers patchelf desktop-file-utils
           cd "$RUNNER_TEMP"
           curl --retry 3 -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tgz
           echo '0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tgz' | sha256sum -c -
@@ -66,6 +86,16 @@ jobs:
           sudo cp -r gpu/include/webgpu /usr/local/include/
           sudo cp gpu/lib/libwgpu_native.so /usr/local/lib/
           sudo ldconfig
+      - name: Install macOS compiler
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --retry 3 -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz -o blood.tgz
+          echo 'd480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566  blood.tgz' | shasum -a 256 -c -
+          mkdir toolchain
+          tar xzf blood.tgz -C toolchain
+          dirname "$(find "$PWD/toolchain" -name blood -type f -print -quit)" >> "$GITHUB_PATH"
+          clang --version
       - name: Install Windows compiler and select x64 SDK
         if: runner.os == 'Windows'
         shell: pwsh
@@ -84,6 +114,9 @@ jobs:
           Expand-Archive blood.zip toolchain
           (Get-ChildItem toolchain -Recurse -Filter blood.exe | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
           'BLOOD_UI_FORCE_WARP=1' >> $env:GITHUB_ENV
+          choco install nsis --version 3.13.0 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
+          "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
       - name: Fetch and verify locked packages
         shell: bash
         run: |
@@ -120,65 +153,110 @@ jobs:
         run: |
           blood check
           blood test
-          mkdir -p "$NAME"
-          cp -R notices LICENSE "$NAME/"
+          mkdir staging
+          cp -R notices LICENSE staging/
           if [[ "$RUNNER_OS" == Windows ]]; then
             blood build bloodquery.main -o bloodquery.exe
             clang -O2 -fuse-ld=lld tests/driver_test.c -Xlinker winsqlite3.lib -o test-driver.exe
             ./test-driver.exe test.sqlite
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            sh scripts/macos.sh
+            sh scripts/test-driver.sh
           else
             blood build
             sh scripts/test-driver.sh
           fi
-      - name: Package Linux and test the extracted binary
+      - name: Build the Debian package, then install, run and remove it
         if: runner.os == 'Linux'
         run: |
-          cp bloodquery /usr/local/lib/libwgpu_native.so "$NAME/"
-          if [[ -f scripts/install-launcher.sh ]]; then
-            cp scripts/install-launcher.sh docs/brand/bloodquery.svg "$NAME/"
-          fi
-          cp "$RUNNER_TEMP/wgpu-native-LICENSE" "$NAME/notices/"
-          patchelf --set-rpath '$ORIGIN' "$NAME/bloodquery"
-          tar czf "$NAME.tar.gz" "$NAME"
-          mkdir smoke
-          tar xzf "$NAME.tar.gz" -C smoke
-          cd "smoke/$NAME"
-          if [[ -f install-launcher.sh ]]; then
-            export XDG_DATA_HOME="$RUNNER_TEMP/launcher"
-            ./install-launcher.sh
-            cmp bloodquery.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/bloodquery.svg"
-            grep -Fx 'Icon=bloodquery' "$XDG_DATA_HOME/applications/bloodquery.desktop"
-          fi
-          ldd ./bloodquery | tee deps
-          test "$(realpath "$(awk '/libwgpu_native.so =>/{print $3}' deps)")" = "$PWD/libwgpu_native.so"
-          ./bloodquery --headless-render demo.png --frames 2
-          test -s demo.png
-      - name: Package Windows and test the extracted binary
+          cp bloodquery /usr/local/lib/libwgpu_native.so docs/brand/bloodquery.svg staging/
+          cp "$RUNNER_TEMP/wgpu-native-LICENSE" staging/notices/
+          patchelf --set-rpath '$ORIGIN' staging/bloodquery
+          bash scripts/package-linux.sh staging "$VERSION" "$PACKAGE"
+          dpkg-deb --info "$PACKAGE"
+          sudo apt-get install -y "./$PACKAGE"
+          desktop-file-validate /usr/share/applications/bloodquery.desktop
+          cd "$RUNNER_TEMP"
+          # Trace a real launch. ldd does not follow the symlink when it resolves $ORIGIN.
+          LD_TRACE_LOADED_OBJECTS=1 bloodquery | tee deps
+          test "$(realpath "$(awk '/libwgpu_native.so =>/{print $3}' deps)")" = /usr/lib/bloodquery/libwgpu_native.so
+          bloodquery --headless-render installed.png --frames 2
+          test -s installed.png
+          sudo apt-get remove -y bloodquery
+          test ! -e /usr/bin/bloodquery
+          test ! -e /usr/lib/bloodquery
+      - name: Build the Windows installer, then install, run and remove it
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Copy-Item bloodquery.exe "$env:NAME\BloodQuery.exe"
-          Compress-Archive -Path "$env:NAME" -DestinationPath "$env:NAME.zip"
-          Expand-Archive "$env:NAME.zip" smoke
-          Set-Location "smoke\$env:NAME"
-          if (Test-Path "$env:GITHUB_WORKSPACE\assets\BloodQuery.ico") {
-            Add-Type -AssemblyName System.Drawing
-            $icon = [Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path .\BloodQuery.exe).Path)
-            $bmp = $icon.ToBitmap()
-            $pixel = $bmp.GetPixel([int]($bmp.Width/2), [int]($bmp.Height*0.4))
-            if ($pixel.R -lt 170 -or $pixel.G -gt 90) { throw 'Missing crimson BloodQuery icon' }
+          Copy-Item bloodquery.exe staging\BloodQuery.exe
+          $staging = (Resolve-Path staging).Path
+          $setup = Join-Path $PWD $env:PACKAGE
+          makensis /V2 /WX "/DVERSION=$env:VERSION" "/DSTAGING=$staging" "/DOUTFILE=$setup" scripts\windows.nsi
+          if ($LASTEXITCODE -ne 0) { throw 'makensis failed' }
+          $app = "$env:LOCALAPPDATA\Programs\BloodQuery"
+          $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\BloodQuery.lnk"
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BloodQuery'
+          function Install {
+            $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
           }
-          $p = Start-Process .\BloodQuery.exe -ArgumentList '--headless-render demo.png --frames 2' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or !(Get-Item demo.png).Length) { throw 'Packaged app failed to render' }
+          function Uninstall {
+            Start-Process "$app\uninstall.exe" -ArgumentList '/S' -Wait
+            # The uninstaller continues from a temporary copy and removes its registry keys last.
+            for ($i = 0; $i -lt 30 -and ((Test-Path $key) -or (Test-Path HKCU:\Software\BloodQuery)); $i++) { Start-Sleep 1 }
+            if ((Test-Path $link) -or (Test-Path $key)) { throw 'Uninstall left the shortcut or registration behind' }
+          }
+
+          Install
+          if (!(Test-Path $link)) { throw 'Missing Start menu shortcut' }
+          if ((Get-ItemProperty $key).DisplayVersion -ne $env:VERSION) { throw 'Wrong installed version' }
+          Add-Type -AssemblyName System.Drawing
+          $bmp = [Drawing.Icon]::ExtractAssociatedIcon("$app\BloodQuery.exe").ToBitmap()
+          $pixel = $bmp.GetPixel([int]($bmp.Width/2), [int]($bmp.Height*0.4))
+          if ($pixel.R -lt 170 -or $pixel.G -gt 90) { throw 'Missing crimson BloodQuery icon' }
+          $png = Join-Path $env:RUNNER_TEMP 'installed.png'
+          $p = Start-Process "$app\BloodQuery.exe" -ArgumentList "--headless-render `"$png`" --frames 2" -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Get-Item $png).Length) { throw 'Installed app failed to render' }
+
+          # Files the installer did not create must survive, and nothing else may.
+          $mine = "$app\mine.txt", "$app\notices\mine.txt"
+          $mine | ForEach-Object { Set-Content $_ 'keep me' }
+          Uninstall
+          $left = @(Get-ChildItem $app -Recurse -File | ForEach-Object FullName | Sort-Object)
+          Write-Host "Left after uninstall: $($left -join ', ')"
+          if (Compare-Object $left $mine) { throw 'Uninstall must remove exactly the installed files' }
+          if (Compare-Object (Get-Content $mine) 'keep me', 'keep me') { throw 'Uninstall changed an unrelated file' }
+
+          # Without unrelated files the folder goes too.
+          Remove-Item $mine
+          Install
+          Uninstall
+          if (Test-Path $app) { throw 'Uninstall left an empty folder behind' }
+      - name: Test the macOS app bundle
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --strict --verbose=2 BloodQuery.app
+          test "$(lipo -archs BloodQuery.app/Contents/MacOS/BloodQuery)" = arm64
+          plist=BloodQuery.app/Contents/Info.plist
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION"
+          IFS=. read -r major minor patch <<< "$VERSION"
+          build=$(plutil -extract CFBundleVersion raw "$plist")
+          echo "Version $VERSION, build $build"
+          test "$build" = $((major * 1000000 + minor * 1000 + patch))
+          BloodQuery.app/Contents/MacOS/BloodQuery --headless-render installed.png --frames 2
+          test -s installed.png
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.package
         with:
-          name: ${{ matrix.platform }}-x64
-          path: ${{ env.NAME }}.${{ matrix.format }}
+          name: ${{ matrix.platform }}
+          path: ${{ matrix.package }}
           if-no-files-found: error
           compression-level: 0
   publish:
     needs: build
-    if: github.event_name == 'release' || inputs.publish
+    # Publish each installer that passed. Re-running a failed job adds the missing one.
+    if: ${{ !cancelled() && (github.event_name == 'release' || inputs.publish) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -186,8 +264,19 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: packages
-      - name: Attach tested archives without replacing existing downloads
+          merge-multiple: true
+      - name: Attach tested installers without replacing existing downloads
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release upload "$TAG" "packages/linux-x64/BloodQuery-$TAG-linux-x64.tar.gz" "packages/windows-x64/BloodQuery-$TAG-windows-x64.zip" --repo "$GITHUB_REPOSITORY"
+          existing=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for name in BloodQuery-Windows-x64-setup.exe BloodQuery-Linux-x64.deb; do
+            if grep -Fxq "$name" <<< "$existing"; then
+              echo "::notice::Keeping the existing $name."
+            elif [[ -f "packages/$name" ]]; then
+              gh release upload "$TAG" "packages/$name"
+            else
+              echo "::warning::$name did not pass and was not published."
+            fi
+          done

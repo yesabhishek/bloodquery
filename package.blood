@@ -1,6 +1,6 @@
 Package {
     name: "bloodquery"
-    version: "0.1.2"
+    version: "0.0.3"
     windows: Windows { icon: "assets/BloodQuery.ico", product: "BloodQuery" }
     entry: "bloodquery.main"
     ffi: Ffi {
