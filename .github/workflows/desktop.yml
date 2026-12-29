@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag (for example v0.1.0)
+        description: Existing release tag (v0.1.3 or later)
         type: string
         required: true
       publish:
@@ -23,7 +23,6 @@ permissions:
   contents: read
 env:
   TAG: ${{ github.event.release.tag_name || inputs.tag || 'dev' }}
-  BLOOD_CPU: x86-64
 jobs:
   build:
     # The publish job adds the checksums last. If they exist, a manual run already published every package.
@@ -35,15 +34,19 @@ jobs:
           - os: ubuntu-24.04
             platform: linux
             arch: x64
+            cpu: x86-64
           - os: windows-2025
             platform: windows
             arch: x64
+            cpu: x86-64
           - os: macos-15
             platform: macos
             arch: arm64
+            cpu: apple-m1
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
+      BLOOD_CPU: ${{ matrix.cpu }}
       NAME: BloodQuery-${{ github.event.release.tag_name || inputs.tag || 'dev' }}-${{ matrix.platform }}-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
